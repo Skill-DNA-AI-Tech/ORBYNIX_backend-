@@ -14,6 +14,10 @@ uvicorn app.main:app --reload
 
 Interactive API documentation is available at `http://localhost:8000/docs`.
 
+## Render deployment
+
+For a Render Python service using Poetry, use `poetry install` as the build command and `poetry run uvicorn app.main:app --host 0.0.0.0 --port $PORT` as the start command. The Poetry package configuration explicitly includes the `app` package, so the project installs successfully during deployment.
+
 ## Endpoints
 
 - `GET /health` – service health and version.
