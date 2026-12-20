@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     supabase_url: str | None = None
     supabase_service_role_key: SecretStr | None = None
     tenant_id: str | None = None
+    supabase_jwt_secret: SecretStr | None = None
+    enable_test_auth: bool = False
+    test_user_id: str = "orbynix-owner"
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -66,3 +66,45 @@ class CollectionResponse(BaseModel, Generic[T]):
     items: list[T]
     count: int
     tenant: TenantContext
+
+
+class Workspace(BaseModel):
+    id: str
+    name: str
+    slug: str
+
+
+class Channel(BaseModel):
+    id: str
+    name: str
+    channel_type: str = "public"
+    description: str | None = None
+
+
+class Message(BaseModel):
+    id: str
+    channel_id: str
+    sender_id: str
+    sender_name: str
+    body: str
+    created_at: datetime
+
+
+class MessageCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class CalendarEvent(BaseModel):
+    id: str
+    title: str
+    starts_at: datetime
+    ends_at: datetime
+    location: str | None = None
+    provider: str = "internal"
+
+
+class Integration(BaseModel):
+    provider: str
+    status: str
+    account_label: str | None = None
+    scopes: list[str] = Field(default_factory=list)

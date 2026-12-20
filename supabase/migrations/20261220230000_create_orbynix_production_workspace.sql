@@ -92,3 +92,111 @@ select t.id, 'orbynix-owner', 'Alex Morgan', 'owner@orbynix.app', 'owner'
 from public.tenants t
 where t.slug = 'orbynix-operations'
 on conflict (tenant_id, user_id) do update set display_name = excluded.display_name, email = excluded.email, role = excluded.role;
+
+
+create table if not exists public.channels (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  name text not null,
+  channel_type text not null default 'public' check (channel_type in ('public', 'private', 'dm')),
+  description text,
+  created_at timestamptz not null default now(),
+  unique (tenant_id, name)
+);
+
+create table if not exists public.channel_members (
+  channel_id uuid not null references public.channels(id) on delete cascade,
+  user_id text not null,
+  created_at timestamptz not null default now(),
+  primary key (channel_id, user_id)
+);
+
+create table if not exists public.messages (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  channel_id uuid not null references public.channels(id) on delete cascade,
+  sender_id text not null,
+  sender_name text not null,
+  body text not null check (length(body) between 1 and 4000),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.calendar_events (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  title text not null,
+  starts_at timestamptz not null,
+  ends_at timestamptz not null,
+  location text,
+  provider text not null default 'internal',
+  external_id text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.integration_connections (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  provider text not null check (provider in ('google_calendar', 'microsoft_calendar', 'gmail', 'outlook', 'slack', 'teams')),
+  status text not null default 'not_connected' check (status in ('not_connected', 'pending', 'connected', 'error')),
+  account_label text,
+  scopes text[] not null default '{}',
+  access_token_encrypted text,
+  refresh_token_encrypted text,
+  created_at timestamptz not null default now(),
+  unique (tenant_id, provider)
+);
+
+create index if not exists channels_tenant_created_idx on public.channels(tenant_id, created_at);
+create index if not exists messages_channel_created_idx on public.messages(channel_id, created_at);
+create index if not exists messages_tenant_created_idx on public.messages(tenant_id, created_at);
+create index if not exists calendar_events_tenant_start_idx on public.calendar_events(tenant_id, starts_at);
+create index if not exists integration_connections_tenant_idx on public.integration_connections(tenant_id);
+
+alter table public.channels enable row level security;
+alter table public.channel_members enable row level security;
+alter table public.messages enable row level security;
+alter table public.calendar_events enable row level security;
+alter table public.integration_connections enable row level security;
+
+drop policy if exists service_role_channels on public.channels;
+create policy service_role_channels on public.channels for all to service_role using (true) with check (true);
+drop policy if exists service_role_channel_members on public.channel_members;
+create policy service_role_channel_members on public.channel_members for all to service_role using (true) with check (true);
+drop policy if exists service_role_messages on public.messages;
+create policy service_role_messages on public.messages for all to service_role using (true) with check (true);
+drop policy if exists service_role_calendar_events on public.calendar_events;
+create policy service_role_calendar_events on public.calendar_events for all to service_role using (true) with check (true);
+drop policy if exists service_role_integrations on public.integration_connections;
+create policy service_role_integrations on public.integration_connections for all to service_role using (true) with check (true);
+
+insert into public.channels (tenant_id, name, channel_type, description)
+select t.id, v.name, v.channel_type, v.description
+from public.tenants t
+cross join (values
+  ('general', 'public', 'Company-wide announcements and conversation'),
+  ('operations', 'public', 'Daily operational coordination'),
+  ('customer-success', 'public', 'Customer health, renewals, and follow-ups')
+) as v(name, channel_type, description)
+where t.slug = 'orbynix-operations'
+on conflict (tenant_id, name) do update set description = excluded.description;
+
+insert into public.channel_members (channel_id, user_id)
+select c.id, 'orbynix-owner'
+from public.channels c
+join public.tenants t on t.id = c.tenant_id
+where t.slug = 'orbynix-operations'
+on conflict do nothing;
+
+insert into public.integration_connections (tenant_id, provider, status, scopes)
+select t.id, v.provider, 'not_connected', v.scopes::text[]
+from public.tenants t
+cross join (values
+  ('google_calendar', '{calendar.readonly}'::text),
+  ('microsoft_calendar', '{Calendars.Read}'::text),
+  ('gmail', '{gmail.readonly}'::text),
+  ('outlook', '{Mail.Read}'::text),
+  ('slack', '{channels:read,chat:write}'::text),
+  ('teams', '{Channel.ReadBasic.All,Chat.ReadWrite}'::text)
+) as v(provider, scopes)
+where t.slug = 'orbynix-operations'
+on conflict (tenant_id, provider) do nothing;
