@@ -200,3 +200,18 @@ cross join (values
 ) as v(provider, scopes)
 where t.slug = 'orbynix-operations'
 on conflict (tenant_id, provider) do nothing;
+
+
+insert into public.workspace_members (tenant_id, user_id, display_name, email, role)
+select t.id, 'orbynix-test-member', 'Jamie Davis', 'jamie.test@orbynix.app', 'member'
+from public.tenants t
+where t.slug = 'orbynix-operations'
+on conflict (tenant_id, user_id) do update set display_name = excluded.display_name, email = excluded.email, role = excluded.role;
+
+insert into public.channel_members (channel_id, user_id)
+select c.id, 'orbynix-test-member'
+from public.channels c
+join public.tenants t on t.id = c.tenant_id
+where t.slug = 'orbynix-operations'
+  and c.channel_type = 'public'
+on conflict do nothing;
