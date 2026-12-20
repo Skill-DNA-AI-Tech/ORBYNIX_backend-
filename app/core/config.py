@@ -1,16 +1,18 @@
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Runtime configuration; no secrets are required for the demo starter."""
+    """Runtime configuration for the production Supabase-backed API."""
 
     app_name: str = "ORBYNIX Backend"
     debug: bool = False
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:5173"]
-    demo_tenant_id: str = "demo-tenant"
+    supabase_url: str | None = None
+    supabase_service_role_key: SecretStr | None = None
+    tenant_id: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",

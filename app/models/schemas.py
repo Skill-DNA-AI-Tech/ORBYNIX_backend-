@@ -19,8 +19,8 @@ class TenantContext(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     tenant_id: str
-    is_demo: bool = True
-    source: str = "demo"
+    is_demo: bool = False
+    source: str = "supabase"
 
 
 class HealthResponse(BaseModel):

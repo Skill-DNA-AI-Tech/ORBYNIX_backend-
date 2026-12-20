@@ -1,6 +1,6 @@
 # ORBYNIX Backend
 
-A clean, runnable FastAPI starter for ORBYNIX – AI Business Operating System. It uses deterministic in-memory demo data and does not require a database, external service, or secret to run.
+A FastAPI backend for ORBYNIX – AI Business Operating System. Production data is stored in Supabase and accessed server-side through the Supabase REST API.
 
 ## Run locally
 
@@ -9,6 +9,7 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e '.[test]'
 cp .env.example .env
+# Set ORBYNIX_SUPABASE_SERVICE_ROLE_KEY and ORBYNIX_TENANT_ID in .env first.
 uvicorn app.main:app --reload
 ```
 
@@ -21,26 +22,18 @@ For a Render Python service using Poetry, use `poetry install` as the build comm
 ## Endpoints
 
 - `GET /health` – service health and version.
-- `GET /api/v1/overview` – demo KPIs and current focus.
-- `GET /api/v1/customers` – demo customer collection.
-- `GET /api/v1/tasks` – demo task collection.
-- `GET /api/v1/me` – demo authenticated-user shape.
+- `GET /api/v1/overview` – live KPIs and focus items from Supabase.
+- `GET /api/v1/customers` – tenant-scoped customer collection from Supabase.
+- `GET /api/v1/tasks` – tenant-scoped task collection from Supabase.
+- `GET /api/v1/me` – configured workspace member from Supabase.
 
 All API errors use `{ "error": { "code", "message", "request_id", "details" } }`. Every response carries an `X-Request-ID`; callers may provide one or the server generates it.
 
-## Tenant and authorization boundary
+## Production data and security
 
-The current `get_tenant_context` dependency intentionally returns the configured demo tenant (`ORBYNIX_DEMO_TENANT_ID`). It ignores client-provided tenant headers and query parameters, so a client cannot select or impersonate a tenant. The response marks this explicitly with `is_demo: true` and `source: "demo"`.
+Apply the Supabase migration `create_orbynix_production_workspace` before starting the API. It creates `tenants`, `customers`, `tasks`, and `workspace_members`, seeds the initial ORBYNIX workspace content, adds tenant indexes, and enables RLS. Configure `ORBYNIX_SUPABASE_URL`, `ORBYNIX_SUPABASE_SERVICE_ROLE_KEY`, and `ORBYNIX_TENANT_ID` in Render. The service role key is backend-only and must never be exposed as a `NEXT_PUBLIC_*` or `VITE_*` variable.
 
-This is not production authorization. The dependency is the replacement boundary for validating a bearer token/session, resolving the authenticated subject, checking tenant membership, and passing a server-derived tenant context into services. Do not expose the demo dependency in a production deployment.
-
-## Production migration path
-
-1. Add PostgreSQL and SQLAlchemy/SQLModel repositories behind the current service functions; remove the demo collections without changing route contracts.
-2. Add an identity provider (OIDC/OAuth2 or the chosen auth service), validate JWTs at the dependency boundary, and map subject-to-tenant membership in PostgreSQL.
-3. Enable PostgreSQL row-level security (RLS) on every tenant-owned table. Set a transaction-local tenant claim after authentication and enforce policies in the database, rather than trusting request parameters.
-4. Add migrations, connection pooling, secret management, structured logging, rate limits, and integration tests against a disposable PostgreSQL instance.
-5. Replace `allow_origins` defaults with an explicit production allowlist and disable debug responses.
+The API uses the server-configured tenant ID and ignores client tenant headers/query parameters. Full user JWT validation and membership resolution should be added before exposing multiple tenants; the current production boundary is intentionally single-tenant and server-controlled rather than demo-backed.
 
 ## Tests
 
