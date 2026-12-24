@@ -4,16 +4,17 @@ from app.services.supabase import SupabaseRepository
 
 
 def list_customers(tenant: TenantContext, settings: Settings) -> list[Customer]:
-    return SupabaseRepository(settings).customers()
+    return SupabaseRepository(settings, tenant_id=tenant.tenant_id).customers()
 
 
 def list_tasks(tenant: TenantContext, settings: Settings) -> list[Task]:
-    return SupabaseRepository(settings).tasks()
+    return SupabaseRepository(settings, tenant_id=tenant.tenant_id).tasks()
 
 
 def get_overview(tenant: TenantContext, settings: Settings) -> OverviewResponse:
-    customers = list_customers(tenant, settings)
-    tasks = list_tasks(tenant, settings)
+    repo = SupabaseRepository(settings, tenant_id=tenant.tenant_id)
+    customers = repo.customers()
+    tasks = repo.tasks()
     return OverviewResponse(
         tenant=tenant,
         metrics={
@@ -26,5 +27,5 @@ def get_overview(tenant: TenantContext, settings: Settings) -> OverviewResponse:
     )
 
 
-def get_member(settings: Settings) -> MeResponse:
-    return SupabaseRepository(settings).member()
+def get_member(settings: Settings, tenant_id: str | None = None) -> MeResponse:
+    return SupabaseRepository(settings, tenant_id=tenant_id).member()
