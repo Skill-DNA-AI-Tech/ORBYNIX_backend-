@@ -172,7 +172,7 @@ def role_allows(role: str, module_key: str, action: str) -> bool:
 DEFECT_TRANSITIONS: dict[str, set[str]] = {
     "open": {"assigned", "in_progress", "reopened", "closed"},
     "assigned": {"in_progress", "open", "closed"},
-    "in_progress": {"fixed", "assigned", "blocked" if False else "reopened"},
+    "in_progress": {"fixed", "assigned", "reopened"},
     "fixed": {"retest", "verified", "reopened", "closed"},
     "retest": {"verified", "reopened"},
     "verified": {"closed", "reopened"},

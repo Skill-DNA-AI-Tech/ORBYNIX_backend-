@@ -115,11 +115,19 @@ class SupabaseRepository:
             raise HTTPException(status_code=502, detail="Production database returned an invalid response")
         return payload
 
-    def _post(self, table: str, body: dict[str, Any], prefer: str = "return=representation") -> dict[str, Any]:
+    def _post(
+        self,
+        table: str,
+        body: dict[str, Any],
+        prefer: str = "return=representation",
+        on_conflict: str | None = None,
+    ) -> dict[str, Any]:
+        params = {"on_conflict": on_conflict} if on_conflict else None
         try:
             response = httpx.post(
                 f"{self.base_url}/{table}",
                 headers=self._headers({"Content-Type": "application/json", "Prefer": prefer}),
+                params=params,
                 json=body,
                 timeout=10.0,
             )
@@ -343,6 +351,7 @@ class SupabaseRepository:
                 "tenant_module_cards",
                 body,
                 prefer="resolution=merge-duplicates,return=representation",
+                on_conflict="tenant_id,module_key",
             )
         return self.resolved_allowed_cards(tenant_id, "owner")
 
@@ -477,6 +486,7 @@ class SupabaseRepository:
                 "tenant_module_cards",
                 body,
                 prefer="resolution=merge-duplicates,return=representation",
+                on_conflict="tenant_id,module_key",
             )
         after = self.tenant_cards_raw(company_id)
         self.write_audit_log(
