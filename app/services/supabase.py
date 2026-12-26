@@ -344,7 +344,7 @@ class SupabaseRepository:
                 "can_view": True,
                 "can_create": key not in ("reports",),
                 "can_edit": key not in ("reports",),
-                "can_delete": key in ("projects_tasks", "defects_qa", "calendar", "customers_crm"),
+                "can_delete": key in ("projects_tasks", "defects_qa", "calendar", "customers_crm", "team_members"),
                 "updated_by": actor_id,
             }
             self._post(
@@ -721,11 +721,12 @@ class SupabaseRepository:
     def members(self) -> list[TeamMember]:
         rows = self._get(
             "workspace_members",
-            "user_id,display_name,full_name,email,role,department,status",
+            "id,user_id,display_name,full_name,email,role,department,status",
             order="created_at.asc",
         )
         return [
             TeamMember(
+                id=str(row["id"]) if row.get("id") is not None else None,
                 user_id=str(row["user_id"]),
                 display_name=str(row.get("full_name") or row["display_name"]),
                 email=str(row["email"]),
@@ -735,6 +736,127 @@ class SupabaseRepository:
             )
             for row in rows
         ]
+
+    def member_by_id(self, member_id: str) -> dict[str, Any] | None:
+        rows = self._get(
+            "workspace_members",
+            "id,tenant_id,user_id,auth_user_id,display_name,full_name,email,role,department,status",
+            limit=1,
+            filters={"id": f"eq.{quote(member_id, safe='')}"},
+        )
+        return rows[0] if rows else None
+
+    def create_team_member(
+        self,
+        *,
+        email: str,
+        full_name: str,
+        role: str,
+        department: str | None,
+        auth_user_id: str | None,
+        status: str,
+        actor_user_id: str,
+    ) -> TeamMember:
+        tenant_id = self._require_tenant()
+        company = self.company_by_id(tenant_id)
+        max_members = int(company.get("max_members") or 25) if company else 25
+        current_members = self._get(
+            "workspace_members",
+            "id,status",
+            filters={"status": "neq.disabled"},
+        )
+        if len(current_members) >= max_members:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Company member limit ({max_members}) reached. Ask Super Admin to raise max_members.",
+            )
+
+        clean_email = email.strip().lower()
+        clean_name = full_name.strip()
+        row = self._post(
+            "workspace_members",
+            {
+                "tenant_id": tenant_id,
+                "user_id": auth_user_id or f"invited-{clean_email.split('@')[0]}",
+                "auth_user_id": auth_user_id,
+                "display_name": clean_name,
+                "full_name": clean_name,
+                "email": clean_email,
+                "role": role,
+                "department": department.strip() if department else None,
+                "status": status,
+            },
+        )
+        self.write_audit_log(
+            actor_user_id=actor_user_id,
+            tenant_id=tenant_id,
+            action="member.invited",
+            target_type="workspace_member",
+            target_id=str(row.get("id")),
+            after_json={"email": clean_email, "role": role, "department": department, "status": status},
+        )
+        return TeamMember(
+            id=str(row["id"]) if row.get("id") is not None else None,
+            user_id=str(row["user_id"]),
+            display_name=str(row.get("full_name") or row["display_name"]),
+            email=str(row["email"]),
+            role=str(row["role"]),
+            department=row.get("department"),
+            status=str(row.get("status") or status),
+        )
+
+    def update_team_member(
+        self,
+        member_id: str,
+        updates: dict[str, Any],
+        actor_user_id: str,
+    ) -> TeamMember:
+        existing = self.member_by_id(member_id)
+        if not existing:
+            raise HTTPException(status_code=404, detail="Team member was not found")
+        if str(existing.get("role")) == "owner" and (
+            updates.get("role") not in (None, "owner") or updates.get("status") == "disabled"
+        ):
+            raise HTTPException(status_code=403, detail="Company owner cannot be demoted or disabled")
+        if "full_name" in updates:
+            updates["display_name"] = updates["full_name"]
+        row = self._patch_tenant_record("workspace_members", member_id, updates)
+        self.write_audit_log(
+            actor_user_id=actor_user_id,
+            tenant_id=self._require_tenant(),
+            action="member.updated",
+            target_type="workspace_member",
+            target_id=member_id,
+            before_json={"role": existing.get("role"), "status": existing.get("status"), "department": existing.get("department")},
+            after_json=updates,
+        )
+        return TeamMember(
+            id=str(row["id"]) if row.get("id") is not None else None,
+            user_id=str(row["user_id"]),
+            display_name=str(row.get("full_name") or row["display_name"]),
+            email=str(row["email"]),
+            role=str(row["role"]),
+            department=row.get("department"),
+            status=str(row.get("status") or "active"),
+        )
+
+    def delete_team_member(self, member_id: str, actor_user_id: str) -> None:
+        existing = self.member_by_id(member_id)
+        if not existing:
+            raise HTTPException(status_code=404, detail="Team member was not found")
+        if str(existing.get("role")) == "owner":
+            raise HTTPException(status_code=403, detail="Company owner cannot be removed")
+        if existing.get("auth_user_id") and str(existing["auth_user_id"]) == actor_user_id:
+            raise HTTPException(status_code=403, detail="You cannot remove your own account")
+        self._delete_tenant_record("workspace_members", member_id)
+        self.write_audit_log(
+            actor_user_id=actor_user_id,
+            tenant_id=self._require_tenant(),
+            action="member.removed",
+            target_type="workspace_member",
+            target_id=member_id,
+            before_json={"email": existing.get("email"), "role": existing.get("role")},
+        )
 
     def workspace(self) -> Workspace:
         rows = self._get(

@@ -4,10 +4,13 @@ from app.core.auth import AuthPrincipal, CurrentUser, SuperAdminUser, require_ca
 from app.core.config import Settings, get_settings
 from app.core.presets import can_transition_defect
 from app.core.security import (
+    supabase_auth_forgot_password,
+    supabase_auth_invite_user,
     supabase_auth_login,
     supabase_auth_logout,
     supabase_auth_refresh,
     supabase_auth_signup,
+    supabase_auth_update_password,
 )
 from app.models.schemas import (
     ApplyPresetRequest,
@@ -33,18 +36,23 @@ from app.models.schemas import (
     Defect,
     DefectCreate,
     DefectUpdate,
+    ForgotPasswordRequest,
     Integration,
     MeResponse,
     Message,
     MessageCreate,
+    MessageResponse,
     ModuleCatalogItem,
     OverviewResponse,
     PublicAppRelease,
+    ResetPasswordRequest,
     ResolvedCard,
     Task,
     TaskCreate,
     TaskUpdate,
     TeamMember,
+    TeamMemberInviteRequest,
+    TeamMemberUpdateRequest,
     TenantContext,
     Workspace,
 )
@@ -150,6 +158,26 @@ def auth_logout(user: CurrentUser, settings: Settings = SettingsDependency) -> R
     return Response(status_code=204)
 
 
+@router.post("/auth/forgot-password", response_model=MessageResponse)
+def auth_forgot_password(
+    payload: ForgotPasswordRequest,
+    settings: Settings = SettingsDependency,
+) -> MessageResponse:
+    """Public password reset trigger. Always returns a generic message to prevent email enumeration."""
+    supabase_auth_forgot_password(settings, payload.email, payload.redirect_to)
+    return MessageResponse(message="If an account exists for that email, a password reset link has been sent.")
+
+
+@router.post("/auth/reset-password", response_model=MessageResponse)
+def auth_reset_password(
+    payload: ResetPasswordRequest,
+    settings: Settings = SettingsDependency,
+) -> MessageResponse:
+    """Complete password reset using Supabase recovery access token."""
+    supabase_auth_update_password(settings, payload.access_token, payload.new_password)
+    return MessageResponse(message="Password updated successfully. You can now sign in.")
+
+
 @router.get("/me", response_model=MeResponse)
 def me(user: CurrentUser, settings: Settings = SettingsDependency) -> MeResponse:
     cards: list[ResolvedCard] = []
@@ -196,6 +224,76 @@ def members(
 ) -> CollectionResponse[TeamMember]:
     items = SupabaseRepository(settings, tenant_id=user.tenant_id).members()
     return CollectionResponse(items=items, count=len(items), tenant=user.tenant_context)
+
+
+@router.post("/members", response_model=TeamMember, status_code=201)
+def invite_member(
+    payload: TeamMemberInviteRequest,
+    user: AuthPrincipal = Depends(require_card_access("team_members", "create")),
+    settings: Settings = SettingsDependency,
+) -> TeamMember:
+    """
+    Invite or provision a corporate team member.
+    - If temporary_password is supplied: creates active Supabase Auth user immediately.
+    - Otherwise: sends Supabase invite email and marks member as 'invited'.
+    Strictly forbids self-assigning 'owner' or Super Admin.
+    """
+    if payload.temporary_password:
+        created_user = supabase_auth_signup(
+            settings,
+            payload.email,
+            payload.temporary_password,
+            payload.full_name,
+        )
+        auth_user_id = str(created_user.get("id") or "") or None
+        status = "active"
+    else:
+        invited_user = supabase_auth_invite_user(
+            settings,
+            payload.email,
+            payload.full_name,
+            redirect_to=payload.redirect_to,
+        )
+        auth_user_id = str(invited_user.get("id") or "") or None
+        status = "invited"
+
+    return SupabaseRepository(settings, tenant_id=user.tenant_id).create_team_member(
+        email=payload.email,
+        full_name=payload.full_name,
+        role=payload.role,
+        department=payload.department,
+        auth_user_id=auth_user_id,
+        status=status,
+        actor_user_id=user.user_id,
+    )
+
+
+@router.patch("/members/{member_id}", response_model=TeamMember)
+def update_member(
+    member_id: str,
+    payload: TeamMemberUpdateRequest,
+    user: AuthPrincipal = Depends(require_card_access("team_members", "edit")),
+    settings: Settings = SettingsDependency,
+) -> TeamMember:
+    updates = payload.model_dump(exclude_unset=True, exclude_none=True)
+    return SupabaseRepository(settings, tenant_id=user.tenant_id).update_team_member(
+        member_id,
+        updates,
+        actor_user_id=user.user_id,
+    )
+
+
+@router.delete("/members/{member_id}", status_code=204)
+def delete_member(
+    member_id: str,
+    user: AuthPrincipal = Depends(require_card_access("team_members", "delete")),
+    settings: Settings = SettingsDependency,
+) -> Response:
+    SupabaseRepository(settings, tenant_id=user.tenant_id).delete_team_member(
+        member_id,
+        actor_user_id=user.user_id,
+    )
+    return Response(status_code=204)
 
 
 # ------------------------------------------------------------------ Customers & CRM

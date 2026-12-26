@@ -214,3 +214,71 @@ def supabase_auth_logout(settings: Settings, access_token: str) -> None:
     except httpx.HTTPError:
         # Best-effort upstream revocation
         pass
+
+
+def supabase_auth_invite_user(
+    settings: Settings,
+    email: str,
+    full_name: str,
+    redirect_to: str | None = None,
+) -> dict[str, Any]:
+    url = f"{settings.supabase_url.rstrip('/')}/auth/v1/invite"  # type: ignore[union-attr]
+    body: dict[str, Any] = {
+        "email": email.strip().lower(),
+        "data": {"full_name": full_name.strip()},
+    }
+    if redirect_to:
+        body["redirect_to"] = redirect_to
+    try:
+        res = httpx.post(url, headers=_auth_headers(settings), json=body, timeout=12.0)
+        if res.status_code in (400, 409, 422):
+            detail = "Invitation could not be sent"
+            try:
+                err_body = res.json()
+                detail = err_body.get("msg") or err_body.get("message") or detail
+            except Exception:
+                pass
+            raise HTTPException(status_code=400, detail=detail)
+        res.raise_for_status()
+        return res.json()
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="Auth service is unavailable") from exc
+
+
+def supabase_auth_forgot_password(
+    settings: Settings,
+    email: str,
+    redirect_to: str | None = None,
+) -> None:
+    url = f"{settings.supabase_url.rstrip('/')}/auth/v1/recover"  # type: ignore[union-attr]
+    body: dict[str, Any] = {"email": email.strip().lower()}
+    if redirect_to:
+        body["redirect_to"] = redirect_to
+    try:
+        httpx.post(url, headers=_auth_headers(settings), json=body, timeout=12.0)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="Auth service is unavailable") from exc
+
+
+def supabase_auth_update_password(
+    settings: Settings,
+    access_token: str,
+    new_password: str,
+) -> None:
+    url = f"{settings.supabase_url.rstrip('/')}/auth/v1/user"  # type: ignore[union-attr]
+    try:
+        res = httpx.put(
+            url,
+            headers=_auth_headers(settings, bearer_token=access_token),
+            json={"password": new_password},
+            timeout=12.0,
+        )
+        if res.status_code in (400, 401, 403, 422):
+            raise HTTPException(status_code=400, detail="Reset link is invalid or expired")
+        res.raise_for_status()
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="Auth service is unavailable") from exc

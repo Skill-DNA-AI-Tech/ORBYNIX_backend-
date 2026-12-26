@@ -25,6 +25,7 @@ from app.models.schemas import (
     PublicAppRelease,
     ResolvedCard,
     Task,
+    TeamMember,
     TenantCardUpdate,
 )
 
@@ -274,6 +275,61 @@ class FakeRepository:
     def list_audit_logs(self) -> list[AuditLogEntry]:
         return list(STATE.audit_logs)
 
+    def members(self) -> list[TeamMember]:
+        return [
+            TeamMember(
+                id=f"mem-{uid}",
+                user_id=uid,
+                display_name=m["full_name"],
+                email=m["email"],
+                role=m["role"],
+                department=m.get("department"),
+                status="active",
+            )
+            for uid, m in STATE.members.items()
+            if m["tenant_id"] == self.tenant_id
+        ]
+
+    def create_team_member(self, *, email, full_name, role, department, auth_user_id, status, actor_user_id) -> TeamMember:
+        from fastapi import HTTPException
+
+        company = STATE.companies[self.tenant_id or "tenant-a"]
+        current = [m for m in STATE.members.values() if m["tenant_id"] == self.tenant_id]
+        if len(current) >= int(company["max_members"]):
+            raise HTTPException(status_code=403, detail="Company member limit reached")
+        uid = auth_user_id or "invited-1"
+        STATE.members[uid] = {
+            "tenant_id": self.tenant_id,
+            "email": email.lower(),
+            "full_name": full_name,
+            "role": role,
+            "department": department,
+        }
+        return TeamMember(id=f"mem-{uid}", user_id=uid, display_name=full_name, email=email.lower(), role=role, department=department, status=status)
+
+    def update_team_member(self, member_id: str, updates: dict, actor_user_id: str) -> TeamMember:
+        from fastapi import HTTPException
+
+        uid = member_id.removeprefix("mem-")
+        m = STATE.members.get(uid)
+        if not m or m["tenant_id"] != self.tenant_id:
+            raise HTTPException(status_code=404, detail="Team member was not found")
+        if m["role"] == "owner" and (updates.get("role") not in (None, "owner") or updates.get("status") == "disabled"):
+            raise HTTPException(status_code=403, detail="Company owner cannot be demoted or disabled")
+        m.update(updates)
+        return TeamMember(id=member_id, user_id=uid, display_name=m["full_name"], email=m["email"], role=m["role"], department=m.get("department"), status=m.get("status", "active"))
+
+    def delete_team_member(self, member_id: str, actor_user_id: str) -> None:
+        from fastapi import HTTPException
+
+        uid = member_id.removeprefix("mem-")
+        m = STATE.members.get(uid)
+        if not m or m["tenant_id"] != self.tenant_id:
+            raise HTTPException(status_code=404, detail="Team member was not found")
+        if m["role"] == "owner":
+            raise HTTPException(status_code=403, detail="Company owner cannot be removed")
+        del STATE.members[uid]
+
     def module_catalog(self):
         from app.core.presets import MODULE_CATALOG_SEED
         from app.models.schemas import ModuleCatalogItem
@@ -378,3 +434,76 @@ def test_super_admin_publishes_release_and_public_endpoint_returns_it(monkeypatc
     assert latest.status_code == 200
     assert latest.json()["versionName"] == "1.1.0"
     assert latest.json()["versionCode"] == 2
+
+
+def test_owner_can_invite_update_and_remove_team_member(monkeypatch) -> None:
+    configure(monkeypatch)
+    monkeypatch.setattr(
+        "app.api.routes.supabase_auth_signup",
+        lambda settings, email, password, full_name: {"id": "new-dev-uid", "email": email},
+    )
+    owner_headers = auth_headers("owner-1", "owner@a.com", "Olivia Owner")
+
+    invited = client.post(
+        "/api/v1/members",
+        json={
+            "email": "newdev@a.com",
+            "full_name": "Nina Dev",
+            "role": "developer",
+            "department": "Engineering",
+            "temporary_password": "TempPassword123!",
+        },
+        headers=owner_headers,
+    )
+    assert invited.status_code == 201
+    member_id = invited.json()["id"]
+    assert invited.json()["role"] == "developer"
+    assert invited.json()["status"] == "active"
+
+    updated = client.patch(
+        f"/api/v1/members/{member_id}",
+        json={"role": "tester", "department": "QA"},
+        headers=owner_headers,
+    )
+    assert updated.status_code == 200
+    assert updated.json()["role"] == "tester"
+    assert updated.json()["department"] == "QA"
+
+    # Developer cannot invite or delete members
+    dev_headers = auth_headers("dev-1", "dev@a.com", "Dev Dan")
+    assert client.post(
+        "/api/v1/members",
+        json={"email": "x@a.com", "full_name": "X", "role": "member", "temporary_password": "TempPassword123!"},
+        headers=dev_headers,
+    ).status_code == 403
+    assert client.delete(f"/api/v1/members/{member_id}", headers=dev_headers).status_code == 403
+
+    # Owner cannot remove self/owner or cross-tenant member
+    assert client.delete("/api/v1/members/mem-owner-1", headers=owner_headers).status_code == 403
+    assert client.delete("/api/v1/members/mem-owner-b", headers=owner_headers).status_code == 404
+
+    # Owner can remove regular member
+    assert client.delete(f"/api/v1/members/{member_id}", headers=owner_headers).status_code == 204
+
+
+def test_member_invite_enforces_company_max_members(monkeypatch) -> None:
+    configure(monkeypatch)
+    STATE.companies["tenant-a"]["max_members"] = len([m for m in STATE.members.values() if m["tenant_id"] == "tenant-a"])
+    monkeypatch.setattr(
+        "app.api.routes.supabase_auth_invite_user",
+        lambda settings, email, full_name, redirect_to=None: {"id": "inv-uid"},
+    )
+    res = client.post(
+        "/api/v1/members",
+        json={"email": "over@a.com", "full_name": "Over Limit", "role": "member"},
+        headers=auth_headers("owner-1", "owner@a.com", "Olivia Owner"),
+    )
+    assert res.status_code == 403
+
+
+def test_forgot_password_is_public_and_generic(monkeypatch) -> None:
+    configure(monkeypatch)
+    monkeypatch.setattr("app.api.routes.supabase_auth_forgot_password", lambda settings, email, redirect_to=None: None)
+    res = client.post("/api/v1/auth/forgot-password", json={"email": "nobody@example.com"})
+    assert res.status_code == 200
+    assert "reset link" in res.json()["message"].lower()

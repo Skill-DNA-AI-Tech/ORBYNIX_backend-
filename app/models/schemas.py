@@ -250,12 +250,49 @@ class Integration(BaseModel):
 
 
 class TeamMember(BaseModel):
+    id: str | None = None
     user_id: str
     display_name: str
     email: str
     role: str
     department: str | None = None
     status: str = "active"
+
+
+class TeamMemberInviteRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    full_name: str = Field(min_length=1, max_length=120)
+    role: str = Field(
+        default="developer",
+        pattern="^(company_admin|manager|developer|tester|member)$",
+    )
+    department: str | None = Field(default=None, max_length=100)
+    temporary_password: str | None = Field(default=None, min_length=8, max_length=128)
+    redirect_to: str | None = Field(default=None, max_length=300)
+
+
+class TeamMemberUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=1, max_length=120)
+    role: str | None = Field(
+        default=None,
+        pattern="^(company_admin|manager|developer|tester|member)$",
+    )
+    department: str | None = Field(default=None, max_length=100)
+    status: str | None = Field(default=None, pattern="^(active|invited|disabled)$")
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    redirect_to: str | None = Field(default=None, max_length=300)
+
+
+class ResetPasswordRequest(BaseModel):
+    access_token: str = Field(min_length=10)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class MessageResponse(BaseModel):
+    message: str
 
 
 class CompanyResponse(BaseModel):
