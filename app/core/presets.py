@@ -12,26 +12,25 @@ BUSINESS_MODELS = (
 )
 
 # Default enabled card keys per business model preset
+# Note: Unbuilt roadmap modules (finance, inventory, hr_attendance, ai_assistant)
+# remain hidden by default until implemented and explicitly enabled by Super Admin.
 BUSINESS_MODEL_PRESETS: dict[str, set[str]] = {
     "corporate_office": {
         "overview",
         "connect_chat",
         "projects_tasks",
         "defects_qa",
-        "workshops",
         "calendar",
+        "customers_crm",
         "team_members",
-        "reports",
         "settings",
     },
     "workshop_training": {
         "overview",
         "connect_chat",
-        "workshops",
         "projects_tasks",
         "calendar",
         "team_members",
-        "reports",
         "settings",
     },
     "agency_services": {
@@ -42,33 +41,24 @@ BUSINESS_MODEL_PRESETS: dict[str, set[str]] = {
         "customers_crm",
         "calendar",
         "team_members",
-        "reports",
-        "finance",
         "settings",
     },
     "retail_inventory": {
         "overview",
         "connect_chat",
         "customers_crm",
-        "inventory",
-        "finance",
-        "hr_attendance",
+        "projects_tasks",
         "calendar",
         "team_members",
-        "reports",
         "settings",
     },
     "manufacturing": {
         "overview",
         "connect_chat",
         "projects_tasks",
-        "inventory",
         "customers_crm",
-        "hr_attendance",
-        "finance",
         "calendar",
         "team_members",
-        "reports",
         "settings",
     },
     "custom": {

@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import router
+from app.api.phase2_routes import router as phase2_router
 from app.core.config import get_settings
 from app.models.schemas import APIError, ErrorResponse, HealthResponse
 
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
         return _error_response(request, "internal_error", message, {}, 500)
 
     app.include_router(router)
+    app.include_router(phase2_router)
 
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:

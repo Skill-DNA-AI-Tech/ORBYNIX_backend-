@@ -630,16 +630,18 @@ class SupabaseRepository:
         return [Customer.model_validate(row) for row in rows]
 
     def create_customer(self, payload: CustomerCreate) -> Customer:
-        row = self._post(
-            "customers",
-            {
-                "tenant_id": self._require_tenant(),
-                "name": payload.name.strip(),
-                "industry": payload.industry.strip(),
-                "status": payload.status,
-                "health_score": payload.health_score,
-            },
-        )
+        body: dict[str, Any] = {
+            "tenant_id": self._require_tenant(),
+            "name": payload.name.strip(),
+            "industry": payload.industry.strip(),
+            "status": payload.status,
+            "health_score": payload.health_score,
+        }
+        if payload.next_follow_up_at is not None:
+            body["next_follow_up_at"] = payload.next_follow_up_at.isoformat()
+        if payload.annual_value:
+            body["annual_value"] = payload.annual_value
+        row = self._post("customers", body)
         return Customer.model_validate(row)
 
     def update_customer(self, customer_id: str, payload: CustomerUpdate) -> Customer:
@@ -655,17 +657,29 @@ class SupabaseRepository:
         return [Task.model_validate(row) for row in rows]
 
     def create_task(self, payload: TaskCreate) -> Task:
-        row = self._post(
-            "tasks",
-            {
-                "tenant_id": self._require_tenant(),
-                "title": payload.title.strip(),
-                "status": payload.status,
-                "priority": payload.priority,
-                "assignee": payload.assignee.strip(),
-                "due_at": payload.due_at.isoformat(),
-            },
-        )
+        body: dict[str, Any] = {
+            "tenant_id": self._require_tenant(),
+            "title": payload.title.strip(),
+            "status": payload.status,
+            "priority": payload.priority,
+            "assignee": payload.assignee.strip(),
+            "due_at": payload.due_at.isoformat(),
+        }
+        if payload.description:
+            body["description"] = payload.description.strip()
+        if payload.project_id:
+            body["project_id"] = payload.project_id
+        if payload.customer_id:
+            body["customer_id"] = payload.customer_id
+        if payload.channel_id:
+            body["channel_id"] = payload.channel_id
+        if payload.source_message_id:
+            body["source_message_id"] = payload.source_message_id
+        if payload.labels:
+            body["labels"] = payload.labels
+        if payload.estimate_hours is not None:
+            body["estimate_hours"] = payload.estimate_hours
+        row = self._post("tasks", body)
         return Task.model_validate(row)
 
     def update_task(self, task_id: str, payload: TaskUpdate) -> Task:
@@ -696,22 +710,32 @@ class SupabaseRepository:
         return Defect.model_validate(rows[0]) if rows else None
 
     def create_defect(self, payload: DefectCreate, reporter_id: str, reporter_name: str) -> Defect:
-        row = self._post(
-            "defects",
-            {
-                "tenant_id": self._require_tenant(),
-                "title": payload.title.strip(),
-                "description": payload.description.strip(),
-                "severity": payload.severity,
-                "status": "assigned" if payload.assignee_name else "open",
-                "reporter_id": reporter_id,
-                "reporter_name": reporter_name,
-                "assignee_name": payload.assignee_name.strip() if payload.assignee_name else None,
-                "repro_steps": payload.repro_steps.strip() if payload.repro_steps else None,
-                "environment": payload.environment.strip() if payload.environment else None,
-                "linked_channel_id": payload.linked_channel_id,
-            },
-        )
+        body: dict[str, Any] = {
+            "tenant_id": self._require_tenant(),
+            "title": payload.title.strip(),
+            "description": payload.description.strip(),
+            "severity": payload.severity,
+            "status": "assigned" if payload.assignee_name else "open",
+            "reporter_id": reporter_id,
+            "reporter_name": reporter_name,
+            "assignee_name": payload.assignee_name.strip() if payload.assignee_name else None,
+            "repro_steps": payload.repro_steps.strip() if payload.repro_steps else None,
+            "environment": payload.environment.strip() if payload.environment else None,
+            "linked_channel_id": payload.linked_channel_id,
+        }
+        if payload.expected_behavior:
+            body["expected_behavior"] = payload.expected_behavior.strip()
+        if payload.actual_behavior:
+            body["actual_behavior"] = payload.actual_behavior.strip()
+        if payload.project_id:
+            body["project_id"] = payload.project_id
+        if payload.customer_id:
+            body["customer_id"] = payload.customer_id
+        if payload.source_message_id:
+            body["source_message_id"] = payload.source_message_id
+        if payload.target_date is not None:
+            body["target_date"] = payload.target_date.isoformat()
+        row = self._post("defects", body)
         return Defect.model_validate(row)
 
     def update_defect(self, defect_id: str, payload: DefectUpdate) -> Defect:

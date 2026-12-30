@@ -101,15 +101,19 @@ class Customer(BaseModel):
 class CustomerCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     industry: str = Field(default="General", min_length=1, max_length=100)
-    status: str = Field(default="active", pattern="^(active|at_risk|inactive)$")
+    status: str = Field(default="active", pattern="^(lead|qualified|active|at_risk|churned|inactive)$")
     health_score: int = Field(default=80, ge=0, le=100)
+    next_follow_up_at: datetime | None = None
+    annual_value: float = Field(default=0, ge=0)
 
 
 class CustomerUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     industry: str | None = Field(default=None, min_length=1, max_length=100)
-    status: str | None = Field(default=None, pattern="^(active|at_risk|inactive)$")
+    status: str | None = Field(default=None, pattern="^(lead|qualified|active|at_risk|churned|inactive)$")
     health_score: int | None = Field(default=None, ge=0, le=100)
+    next_follow_up_at: datetime | None = None
+    annual_value: float | None = Field(default=None, ge=0)
 
 
 class Task(BaseModel):
@@ -123,18 +127,30 @@ class Task(BaseModel):
 
 class TaskCreate(BaseModel):
     title: str = Field(min_length=1, max_length=240)
+    description: str = Field(default="", max_length=4000)
     status: str = Field(default="todo", pattern="^(todo|in_progress|blocked|done)$")
     priority: str = Field(default="medium", pattern="^(low|medium|high|urgent)$")
     assignee: str = Field(min_length=1, max_length=120)
     due_at: datetime
+    project_id: str | None = None
+    customer_id: str | None = None
+    channel_id: str | None = None
+    source_message_id: str | None = None
+    labels: list[str] = Field(default_factory=list)
+    estimate_hours: float | None = Field(default=None, ge=0, le=1000)
 
 
 class TaskUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=240)
+    description: str | None = Field(default=None, max_length=4000)
     status: str | None = Field(default=None, pattern="^(todo|in_progress|blocked|done)$")
     priority: str | None = Field(default=None, pattern="^(low|medium|high|urgent)$")
     assignee: str | None = Field(default=None, min_length=1, max_length=120)
     due_at: datetime | None = None
+    project_id: str | None = None
+    customer_id: str | None = None
+    labels: list[str] | None = None
+    position: int | None = None
 
 
 class Defect(BaseModel):
@@ -159,8 +175,14 @@ class DefectCreate(BaseModel):
     severity: str = Field(default="medium", pattern="^(low|medium|high|critical)$")
     assignee_name: str | None = Field(default=None, max_length=120)
     repro_steps: str | None = Field(default=None, max_length=4000)
+    expected_behavior: str | None = Field(default=None, max_length=2000)
+    actual_behavior: str | None = Field(default=None, max_length=2000)
     environment: str | None = Field(default=None, max_length=160)
     linked_channel_id: str | None = None
+    project_id: str | None = None
+    customer_id: str | None = None
+    source_message_id: str | None = None
+    target_date: datetime | None = None
 
 
 class DefectUpdate(BaseModel):

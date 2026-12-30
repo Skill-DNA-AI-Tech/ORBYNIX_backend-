@@ -531,3 +531,172 @@ def test_comma_separated_cors_origins_env_parses_cleanly(monkeypatch) -> None:
         "https://app.orbynix.com",
         "http://localhost:5173",
     ]
+
+
+class FakePhase2Service:
+    def __init__(self, settings, tenant_id: str) -> None:
+        self.settings = settings
+        self.tenant_id = tenant_id
+        self.base_url = "https://example.supabase.co/rest/v1"
+
+    def _check_tenant(self, tenant_map: dict, record_id: str, label: str = "Record") -> dict:
+        from fastapi import HTTPException
+
+        row = tenant_map.get(record_id)
+        if not row or row.get("tenant_id") != self.tenant_id:
+            raise HTTPException(status_code=404, detail=f"{label} was not found")
+        return row
+
+    def ensure_record_in_tenant(self, table: str, record_id: str, label: str = "Record") -> None:
+        if table == "tasks":
+            self._check_tenant(STATE.tasks, record_id, label)
+        elif table == "customers":
+            self._check_tenant(P2_STATE["customers"], record_id, label)
+        elif table == "projects":
+            self._check_tenant(P2_STATE["projects"], record_id, label)
+        elif table == "defects":
+            self._check_tenant(STATE.defects, record_id, label)
+
+    def _post(self, table: str, body: dict) -> dict:
+        return {"id": f"{table}-1", **body}
+
+    def actionable_overview(self, user_id: str, display_name: str) -> dict:
+        tasks = [r["obj"] for r in STATE.tasks.values() if r["tenant_id"] == self.tenant_id]
+        defects = [r["obj"] for r in STATE.defects.values() if r["tenant_id"] == self.tenant_id]
+        notifs = self.list_notifications(user_id)
+        return {
+            "metrics": {
+                "open_tasks": len(tasks),
+                "my_open_tasks": sum(1 for t in tasks if display_name.lower() in t.assignee.lower()),
+                "overdue_items": 0,
+                "active_defects": len(defects),
+                "unread_notifications": sum(1 for n in notifs if not n["is_read"]),
+                "todays_meetings": 1,
+            },
+            "focus": [t.title for t in tasks],
+            "focus_items": [{"id": f"task-{t.id}", "kind": "task", "title": t.title, "subtitle": t.status, "href": "/tasks"} for t in tasks],
+        }
+
+    def global_search(self, q: str) -> dict:
+        needle = q.lower()
+        tasks = [
+            {"id": r["obj"].id, "title": r["obj"].title, "subtitle": r["obj"].status, "href": "/tasks"}
+            for r in STATE.tasks.values()
+            if r["tenant_id"] == self.tenant_id and needle in r["obj"].title.lower()
+        ]
+        return {"tasks": tasks, "defects": [], "customers": [], "messages": [], "events": [], "members": []}
+
+    def list_notifications(self, user_id: str) -> list[dict]:
+        return [n for n in P2_STATE["notifications"].values() if n["tenant_id"] == self.tenant_id and n["recipient_user_id"] == user_id]
+
+    def mark_notification_read(self, notification_id: str, user_id: str) -> dict:
+        from fastapi import HTTPException
+
+        n = P2_STATE["notifications"].get(notification_id)
+        if not n or n["tenant_id"] != self.tenant_id or n["recipient_user_id"] != user_id:
+            raise HTTPException(status_code=404, detail="Notification not found")
+        n["is_read"] = True
+        return n
+
+    def list_projects(self) -> list[dict]:
+        return [p for p in P2_STATE["projects"].values() if p["tenant_id"] == self.tenant_id]
+
+    def create_comment(self, entity_type: str, entity_id: str, author_id: str, author_name: str, body: str) -> dict:
+        if entity_type == "task":
+            self.ensure_record_in_tenant("tasks", entity_id, "Task")
+        elif entity_type == "defect":
+            self.ensure_record_in_tenant("defects", entity_id, "Defect")
+        return {"id": "cmt-1", "entity_type": entity_type, "entity_id": entity_id, "author_id": author_id, "author_name": author_name, "body": body}
+
+    def calendar_feed(self) -> list[dict]:
+        return [
+            {"id": "ev-a", "layer": "event", "title": f"{self.tenant_id} Standup", "starts_at": "2026-12-30T10:00:00+00:00", "ends_at": "2026-12-30T10:30:00+00:00", "href": "/calendar"},
+        ]
+
+    def export_ics(self) -> str:
+        return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//ORBYNIX//EN\r\nEND:VCALENDAR\r\n"
+
+    def customer_workspace(self, customer_id: str) -> dict:
+        self.ensure_record_in_tenant("customers", customer_id, "Customer")
+        return {"contacts": [], "notes": [], "tasks": [], "defects": [], "events": [], "computed_health_score": 90, "health_factors": {"open_high_defects": 0, "overdue_tasks": 0, "recent_notes": 0}}
+
+    def convert_defect_to_task(self, defect_id: str, actor_user_id: str, actor_name: str) -> dict:
+        self.ensure_record_in_tenant("defects", defect_id, "Defect")
+        d = STATE.defects[defect_id]["obj"]
+        return {"id": "task-from-def", "title": f"[QA] {d.title}", "status": "todo", "assignee": actor_name}
+
+
+P2_STATE: dict[str, dict] = {}
+
+
+def reset_p2_state(monkeypatch) -> None:
+    configure(monkeypatch)
+    P2_STATE.clear()
+    P2_STATE.update({
+        "projects": {
+            "proj-a": {"id": "proj-a", "tenant_id": "tenant-a", "name": "Alpha Launch", "key": "ALP"},
+            "proj-b": {"id": "proj-b", "tenant_id": "tenant-b", "name": "Beta Secret", "key": "BET"},
+        },
+        "customers": {
+            "cust-a": {"id": "cust-a", "tenant_id": "tenant-a", "name": "Acme A"},
+            "cust-b": {"id": "cust-b", "tenant_id": "tenant-b", "name": "Secret B"},
+        },
+        "notifications": {
+            "n-a": {"id": "n-a", "tenant_id": "tenant-a", "recipient_user_id": "owner-1", "title": "Alpha ping", "is_read": False},
+            "n-b": {"id": "n-b", "tenant_id": "tenant-b", "recipient_user_id": "owner-b", "title": "Beta ping", "is_read": False},
+        },
+    })
+    monkeypatch.setattr("app.api.phase2_routes.Phase2Service", FakePhase2Service)
+
+
+def test_phase2_actionable_overview_search_and_meetings(monkeypatch) -> None:
+    reset_p2_state(monkeypatch)
+    headers_a = auth_headers("owner-1", "owner@a.com", "Olivia Owner")
+
+    ov = client.get("/api/v1/overview/actionable", headers=headers_a)
+    assert ov.status_code == 200
+    assert ov.json()["metrics"]["unread_notifications"] == 1
+    assert ov.json()["focus_items"][0]["title"] == "Alpha task"
+
+    # Global search must never leak tenant-b tasks
+    search = client.get("/api/v1/search?q=task", headers=headers_a)
+    assert search.status_code == 200
+    titles = [t["title"] for t in search.json()["tasks"]]
+    assert "Alpha task" in titles
+    assert "Beta secret task" not in titles
+
+    # Instant meeting room link works
+    meet = client.post("/api/v1/meetings/instant", headers=headers_a)
+    assert meet.status_code == 200
+    assert meet.json()["meeting_url"].startswith("https://meet.jit.si/orbynix-")
+
+    # ICS export returns text/calendar
+    ics = client.get("/api/v1/calendar/export.ics", headers=headers_a)
+    assert ics.status_code == 200
+    assert "BEGIN:VCALENDAR" in ics.text
+
+
+def test_phase2_strict_two_tenant_isolation(monkeypatch) -> None:
+    reset_p2_state(monkeypatch)
+    headers_a = auth_headers("owner-1", "owner@a.com", "Olivia Owner")
+
+    # Projects list isolated
+    projs = client.get("/api/v1/projects", headers=headers_a)
+    assert projs.status_code == 200
+    assert [p["id"] for p in projs.json()["items"]] == ["proj-a"]
+
+    # Notifications isolated
+    assert client.post("/api/v1/notifications/n-b/read", headers=headers_a).status_code == 404
+    assert client.post("/api/v1/notifications/n-a/read", headers=headers_a).status_code == 200
+
+    # Cross-tenant comment, CRM contact/note, customer workspace, and defect conversion blocked
+    assert client.post("/api/v1/comments", json={"entity_type": "task", "entity_id": "task-b", "body": "peek"}, headers=headers_a).status_code == 404
+    assert client.get("/api/v1/customers/cust-b/workspace", headers=headers_a).status_code == 404
+    assert client.post("/api/v1/customers/cust-b/contacts", json={"name": "Spy"}, headers=headers_a).status_code == 404
+    assert client.post("/api/v1/customers/cust-b/notes", json={"kind": "note", "body": "Spy"}, headers=headers_a).status_code == 404
+
+    # Same-tenant defect -> task conversion works
+    conv = client.post("/api/v1/defects/def-a/convert-to-task", headers=headers_a)
+    assert conv.status_code == 201
+    assert conv.json()["title"].startswith("[QA]")
+
