@@ -96,6 +96,8 @@ class Customer(BaseModel):
     status: str
     industry: str
     health_score: int = Field(ge=0, le=100)
+    next_follow_up_at: datetime | None = None
+    annual_value: float = 0
 
 
 class CustomerCreate(BaseModel):
@@ -119,10 +121,18 @@ class CustomerUpdate(BaseModel):
 class Task(BaseModel):
     id: str
     title: str
+    description: str = ""
     status: str
     priority: str
     assignee: str
     due_at: datetime
+    project_id: str | None = None
+    customer_id: str | None = None
+    channel_id: str | None = None
+    source_message_id: str | None = None
+    labels: list[str] = Field(default_factory=list)
+    estimate_hours: float | None = None
+    position: int = 0
 
 
 class TaskCreate(BaseModel):
@@ -163,8 +173,15 @@ class Defect(BaseModel):
     reporter_name: str
     assignee_name: str | None = None
     repro_steps: str | None = None
+    expected_behavior: str | None = None
+    actual_behavior: str | None = None
     environment: str | None = None
     linked_channel_id: str | None = None
+    linked_task_id: str | None = None
+    project_id: str | None = None
+    customer_id: str | None = None
+    source_message_id: str | None = None
+    target_date: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -240,28 +257,42 @@ class Message(BaseModel):
     sender_id: str
     sender_name: str
     body: str
+    parent_message_id: str | None = None
+    edited_at: datetime | None = None
+    is_deleted: bool = False
+    is_pinned: bool = False
     created_at: datetime
 
 
 class MessageCreate(BaseModel):
     body: str = Field(min_length=1, max_length=4000)
+    parent_message_id: str | None = None
 
 
 class CalendarEvent(BaseModel):
     id: str
     title: str
+    description: str = ""
     starts_at: datetime
     ends_at: datetime
     location: str | None = None
+    meeting_url: str | None = None
     provider: str = "internal"
+    project_id: str | None = None
+    customer_id: str | None = None
 
 
 class CalendarEventCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=2000)
     starts_at: datetime
     ends_at: datetime
     location: str | None = Field(default=None, max_length=160)
+    meeting_url: str | None = Field(default=None, max_length=500)
     provider: str = Field(default="internal", max_length=60)
+    project_id: str | None = None
+    customer_id: str | None = None
+    source_message_id: str | None = None
 
 
 class Integration(BaseModel):

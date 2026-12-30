@@ -79,12 +79,15 @@ def auth_signup(payload: AuthSignupRequest, settings: Settings = SettingsDepende
     Create a normal Supabase Auth user and register a new trial company with caller as `owner`.
     Users can NEVER self-assign Super Admin during signup.
     """
+    repo = SupabaseRepository(settings)
+    # Fail fast before creating an orphan Supabase Auth user if SQL migrations are missing.
+    repo._get("module_catalog", "key", limit=1, tenant_filter=False)
+
     created_user = supabase_auth_signup(settings, payload.email, payload.password, payload.full_name)
     auth_user_id = str(created_user.get("id") or "")
     if not auth_user_id:
         raise HTTPException(status_code=502, detail="Auth provider did not return user id")
 
-    repo = SupabaseRepository(settings)
     repo.create_company_with_owner(
         CompanyCreate(
             name=payload.company_name,
@@ -466,6 +469,7 @@ def create_channel_message(
         user.user_id,
         user.display_name,
         payload.body,
+        parent_message_id=payload.parent_message_id,
     )
 
 

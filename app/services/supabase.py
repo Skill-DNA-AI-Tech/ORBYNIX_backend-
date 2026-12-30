@@ -81,12 +81,12 @@ class SupabaseRepository:
             if code in ("PGRST205", "42P01"):
                 return HTTPException(
                     status_code=503,
-                    detail=f"Database schema missing ({msg or 'table not found'}). Run supabase/migrations/20261225010000_phase1_auth_superadmin_cards.sql in Supabase SQL Editor.",
+                    detail=f"Database schema missing ({msg or 'table not found'}). Run supabase/SETUP_ALL_ORBYNIX.sql in Supabase SQL Editor.",
                 )
             if code in ("PGRST204", "42703"):
                 return HTTPException(
                     status_code=503,
-                    detail=f"Database column missing ({msg}). Run supabase/migrations/20261225010000_phase1_auth_superadmin_cards.sql in Supabase SQL Editor.",
+                    detail=f"Database column missing ({msg}). Run supabase/SETUP_ALL_ORBYNIX.sql in Supabase SQL Editor.",
                 )
             body_text = msg
         except Exception:
@@ -400,6 +400,18 @@ class SupabaseRepository:
         )
         tenant_id = str(company_row["id"])
         self.seed_tenant_cards_for_model(tenant_id, payload.business_model, actor_id=actor_user_id)
+        try:
+            self._post(
+                "channels",
+                {
+                    "tenant_id": tenant_id,
+                    "name": "general",
+                    "channel_type": "public",
+                    "description": "Company-wide announcements and team chat",
+                },
+            )
+        except HTTPException:
+            pass
 
         if payload.owner_email:
             email = payload.owner_email.strip().lower()
@@ -626,7 +638,11 @@ class SupabaseRepository:
 
     # ------------------------------------------------------------------ Tenant Data CRUD
     def customers(self) -> list[Customer]:
-        rows = self._get("customers", "id,name,status,industry,health_score", order="created_at.desc")
+        rows = self._get(
+            "customers",
+            "id,name,status,industry,health_score,next_follow_up_at,annual_value",
+            order="created_at.desc",
+        )
         return [Customer.model_validate(row) for row in rows]
 
     def create_customer(self, payload: CustomerCreate) -> Customer:
@@ -653,7 +669,11 @@ class SupabaseRepository:
         self._delete_tenant_record("customers", customer_id)
 
     def tasks(self) -> list[Task]:
-        rows = self._get("tasks", "id,title,status,priority,assignee,due_at", order="due_at.asc")
+        rows = self._get(
+            "tasks",
+            "id,title,description,status,priority,assignee,due_at,project_id,customer_id,channel_id,source_message_id,labels,estimate_hours,position",
+            order="due_at.asc",
+        )
         return [Task.model_validate(row) for row in rows]
 
     def create_task(self, payload: TaskCreate) -> Task:
@@ -695,7 +715,7 @@ class SupabaseRepository:
     def defects(self) -> list[Defect]:
         rows = self._get(
             "defects",
-            "id,title,description,severity,status,reporter_id,reporter_name,assignee_name,repro_steps,environment,linked_channel_id,created_at,updated_at",
+            "id,title,description,severity,status,reporter_id,reporter_name,assignee_name,repro_steps,expected_behavior,actual_behavior,environment,linked_channel_id,linked_task_id,project_id,customer_id,source_message_id,target_date,created_at,updated_at",
             order="created_at.desc",
         )
         return [Defect.model_validate(row) for row in rows]
@@ -703,7 +723,7 @@ class SupabaseRepository:
     def defect_by_id(self, defect_id: str) -> Defect | None:
         rows = self._get(
             "defects",
-            "id,title,description,severity,status,reporter_id,reporter_name,assignee_name,repro_steps,environment,linked_channel_id,created_at,updated_at",
+            "id,title,description,severity,status,reporter_id,reporter_name,assignee_name,repro_steps,expected_behavior,actual_behavior,environment,linked_channel_id,linked_task_id,project_id,customer_id,source_message_id,target_date,created_at,updated_at",
             limit=1,
             filters={"id": f"eq.{quote(defect_id, safe='')}"},
         )
@@ -931,42 +951,64 @@ class SupabaseRepository:
     def messages(self, channel_id: str) -> list[Message]:
         rows = self._get(
             "messages",
-            "id,channel_id,sender_id,sender_name,body,created_at",
+            "id,channel_id,sender_id,sender_name,body,parent_message_id,edited_at,is_deleted,is_pinned,created_at",
             order="created_at.asc",
             limit=200,
             filters={"channel_id": f"eq.{quote(channel_id, safe='')}"},
         )
         return [Message.model_validate(row) for row in rows]
 
-    def create_message(self, channel_id: str, sender_id: str, sender_name: str, body: str) -> Message:
-        row = self._post(
-            "messages",
-            {
-                "tenant_id": self._require_tenant(),
-                "channel_id": channel_id,
-                "sender_id": sender_id,
-                "sender_name": sender_name,
-                "body": body.strip(),
-            },
-        )
+    def create_message(
+        self,
+        channel_id: str,
+        sender_id: str,
+        sender_name: str,
+        body: str,
+        parent_message_id: str | None = None,
+    ) -> Message:
+        ch_rows = self._get("channels", "id", limit=1, filters={"id": f"eq.{quote(channel_id, safe='')}"})
+        if not ch_rows:
+            raise HTTPException(status_code=404, detail="Channel was not found")
+        payload: dict[str, Any] = {
+            "tenant_id": self._require_tenant(),
+            "channel_id": channel_id,
+            "sender_id": sender_id,
+            "sender_name": sender_name,
+            "body": body.strip(),
+        }
+        if parent_message_id:
+            payload["parent_message_id"] = parent_message_id
+        row = self._post("messages", payload)
         return Message.model_validate(row)
 
     def calendar_events(self) -> list[CalendarEvent]:
-        rows = self._get("calendar_events", "id,title,starts_at,ends_at,location,provider", order="starts_at.asc")
+        rows = self._get(
+            "calendar_events",
+            "id,title,description,starts_at,ends_at,location,meeting_url,provider,project_id,customer_id",
+            order="starts_at.asc",
+        )
         return [CalendarEvent.model_validate(row) for row in rows]
 
     def create_calendar_event(self, payload: CalendarEventCreate) -> CalendarEvent:
-        row = self._post(
-            "calendar_events",
-            {
-                "tenant_id": self._require_tenant(),
-                "title": payload.title.strip(),
-                "starts_at": payload.starts_at.isoformat(),
-                "ends_at": payload.ends_at.isoformat(),
-                "location": payload.location.strip() if payload.location else None,
-                "provider": payload.provider.strip() or "internal",
-            },
-        )
+        body: dict[str, Any] = {
+            "tenant_id": self._require_tenant(),
+            "title": payload.title.strip(),
+            "starts_at": payload.starts_at.isoformat(),
+            "ends_at": payload.ends_at.isoformat(),
+            "location": payload.location.strip() if payload.location else None,
+            "provider": payload.provider.strip() or "internal",
+        }
+        if payload.description:
+            body["description"] = payload.description.strip()
+        if payload.meeting_url:
+            body["meeting_url"] = payload.meeting_url.strip()
+        if payload.project_id:
+            body["project_id"] = payload.project_id
+        if payload.customer_id:
+            body["customer_id"] = payload.customer_id
+        if payload.source_message_id:
+            body["source_message_id"] = payload.source_message_id
+        row = self._post("calendar_events", body)
         return CalendarEvent.model_validate(row)
 
     def delete_calendar_event(self, event_id: str) -> None:
