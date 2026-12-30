@@ -73,12 +73,30 @@ class SupabaseRepository:
 
     def _handle_http_error(self, exc: httpx.HTTPStatusError) -> HTTPException:
         status = exc.response.status_code
+        body_text = ""
+        try:
+            err_json = exc.response.json()
+            code = str(err_json.get("code") or "")
+            msg = str(err_json.get("message") or "")
+            if code in ("PGRST205", "42P01"):
+                return HTTPException(
+                    status_code=503,
+                    detail=f"Database schema missing ({msg or 'table not found'}). Run supabase/migrations/20261225010000_phase1_auth_superadmin_cards.sql in Supabase SQL Editor.",
+                )
+            if code in ("PGRST204", "42703"):
+                return HTTPException(
+                    status_code=503,
+                    detail=f"Database column missing ({msg}). Run supabase/migrations/20261225010000_phase1_auth_superadmin_cards.sql in Supabase SQL Editor.",
+                )
+            body_text = msg
+        except Exception:
+            pass
         if status == 409:
             return HTTPException(status_code=409, detail="A record with that unique value already exists")
         if status == 404:
-            return HTTPException(status_code=404, detail="Record was not found")
+            return HTTPException(status_code=404, detail=body_text or "Record was not found")
         if status == 400:
-            return HTTPException(status_code=400, detail="Invalid database request payload")
+            return HTTPException(status_code=400, detail=body_text or "Invalid database request payload")
         return HTTPException(status_code=503, detail="Production database is unavailable")
 
     def _get(
