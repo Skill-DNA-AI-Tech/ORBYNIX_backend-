@@ -507,3 +507,27 @@ def test_forgot_password_is_public_and_generic(monkeypatch) -> None:
     res = client.post("/api/v1/auth/forgot-password", json={"email": "nobody@example.com"})
     assert res.status_code == 200
     assert "reset link" in res.json()["message"].lower()
+
+
+def test_comma_separated_cors_origins_env_parses_cleanly(monkeypatch) -> None:
+    from app.core.config import Settings
+
+    monkeypatch.setenv(
+        "ORBYNIX_CORS_ORIGINS",
+        "https://orbynix-frontend.example.workers.dev/, http://localhost:3000",
+    )
+    parsed = Settings()
+    assert parsed.cors_origins == [
+        "https://orbynix-frontend.example.workers.dev",
+        "http://localhost:3000",
+    ]
+
+    monkeypatch.setenv(
+        "ORBYNIX_CORS_ORIGINS",
+        '["https://app.orbynix.com/","http://localhost:5173"]',
+    )
+    parsed_json = Settings()
+    assert parsed_json.cors_origins == [
+        "https://app.orbynix.com",
+        "http://localhost:5173",
+    ]
