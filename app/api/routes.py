@@ -1,6 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 
-from app.core.auth import AuthPrincipal, CurrentUser, SuperAdminUser, require_card_access
+from app.core.auth import AuthPrincipal, CurrentUser, SuperAdminUser, _extract_bearer, require_card_access
 from app.core.config import Settings, get_settings
 from app.core.presets import can_transition_defect
 from app.core.security import (
@@ -11,6 +11,7 @@ from app.core.security import (
     supabase_auth_refresh,
     supabase_auth_signup,
     supabase_auth_update_password,
+    verify_supabase_jwt,
 )
 from app.models.schemas import (
     ApplyPresetRequest,
@@ -21,6 +22,7 @@ from app.models.schemas import (
     AuthRefreshRequest,
     AuthSessionResponse,
     AuthSignupRequest,
+    BootstrapWorkspaceRequest,
     BulkCardsUpdateRequest,
     CalendarEvent,
     CalendarEventCreate,
@@ -179,6 +181,60 @@ def auth_reset_password(
     """Complete password reset using Supabase recovery access token."""
     supabase_auth_update_password(settings, payload.access_token, payload.new_password)
     return MessageResponse(message="Password updated successfully. You can now sign in.")
+
+
+@router.post("/auth/bootstrap-workspace", response_model=MeResponse, status_code=201)
+def auth_bootstrap_workspace(
+    payload: BootstrapWorkspaceRequest,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    settings: Settings = SettingsDependency,
+) -> MeResponse:
+    """
+    Allow a validly authenticated Supabase user who has NO company membership yet
+    (e.g., created in Auth UI or before migrations ran) to safely create their own
+    new trial company as `owner`. Strictly NEVER grants Super Admin and NEVER joins
+    another company.
+    """
+    token = _extract_bearer(authorization)
+    claims = verify_supabase_jwt(token, settings)
+    user_id = str(claims["sub"])
+    email = str(claims.get("email") or "").lower()
+    meta = claims.get("user_metadata") if isinstance(claims.get("user_metadata"), dict) else {}
+    display_name = (
+        (payload.full_name or "").strip()
+        or str(meta.get("full_name") or meta.get("name") or email.split("@")[0] or "Owner")
+    )
+
+    repo = SupabaseRepository(settings)
+    if repo.membership_for_auth_user(user_id, email):
+        raise HTTPException(status_code=409, detail="Account already belongs to a workspace")
+
+    company = repo.create_company_with_owner(
+        CompanyCreate(
+            name=payload.company_name.strip(),
+            business_model=payload.business_model,
+            status="trial",
+            owner_email=email or None,
+            owner_name=display_name,
+        ),
+        owner_auth_user_id=user_id,
+        actor_user_id=user_id,
+    )
+    is_super = repo.is_platform_admin(user_id)
+    cards = repo.resolved_allowed_cards(company.id, "owner")
+    return MeResponse(
+        user_id=user_id,
+        email=email,
+        display_name=display_name,
+        role="owner",
+        department=None,
+        is_super_admin=is_super,
+        company_name=company.name,
+        company_status=company.status,
+        business_model=company.business_model,
+        tenant=TenantContext(tenant_id=company.id, is_demo=False, source="supabase"),
+        allowed_cards=cards,
+    )
 
 
 @router.get("/me", response_model=MeResponse)

@@ -55,6 +55,15 @@ class AuthSignupRequest(BaseModel):
     )
 
 
+class BootstrapWorkspaceRequest(BaseModel):
+    company_name: str = Field(min_length=1, max_length=160)
+    full_name: str | None = Field(default=None, max_length=120)
+    business_model: str = Field(
+        default="corporate_office",
+        pattern="^(corporate_office|workshop_training|agency_services|retail_inventory|manufacturing|custom)$",
+    )
+
+
 class AuthLoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=128)

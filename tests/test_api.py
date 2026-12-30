@@ -700,3 +700,30 @@ def test_phase2_strict_two_tenant_isolation(monkeypatch) -> None:
     assert conv.status_code == 201
     assert conv.json()["title"].startswith("[QA]")
 
+
+def test_bootstrap_workspace_for_orphan_auth_user(monkeypatch) -> None:
+    configure(monkeypatch)
+    # Unauthenticated returns 401
+    assert client.post("/api/v1/auth/bootstrap-workspace", json={"company_name": "Nope"}).status_code == 401
+
+    # Existing member returns 409 (cannot hijack/spam companies)
+    existing = client.post(
+        "/api/v1/auth/bootstrap-workspace",
+        json={"company_name": "Dup Corp"},
+        headers=auth_headers("owner-1", "owner@a.com", "Olivia Owner"),
+    )
+    assert existing.status_code == 409
+
+    # Orphan authenticated user gets their own brand-new workspace as owner, NEVER super_admin
+    created = client.post(
+        "/api/v1/auth/bootstrap-workspace",
+        json={"company_name": "Fresh Start Co", "full_name": "Fresh User", "business_model": "corporate_office"},
+        headers=auth_headers("orphan-99", "orphan@example.com", "Fresh User"),
+    )
+    assert created.status_code == 201
+    body = created.json()
+    assert body["role"] == "owner"
+    assert body["is_super_admin"] is False
+    assert body["company_name"] == "Fresh Start Co"
+
+
